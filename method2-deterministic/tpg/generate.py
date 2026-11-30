@@ -173,6 +173,7 @@ def generate_source(source: Requirement | TestObject, clause: Clause, items: lis
     cases: dict[str, TestCase] = {}
     reasons: dict[str, list[str]] = {}
     failures: list[str] = []
+    call_error = ""  # the last failed call, kept for the gap: without it a run that fails every call is opaque
     for _ in range(attempts):
         pending = [i for i in items if i.id not in cases]
         if not pending:
@@ -181,8 +182,9 @@ def generate_source(source: Requirement | TestObject, clause: Clause, items: lis
             batch = llm.complete(build_batch_prompt(source, clause, pending, failures), TestCaseBatch)
         except LLMError as e:
             failures = [str(e)]
+            call_error = f" (last call: {e})"
             continue
-        failures, seen = [], set()
+        failures, seen, call_error = [], set(), ""
         for entry in batch.cases:
             iid = entry.coverage_item_id
             if iid not in by_id:
@@ -200,7 +202,7 @@ def generate_source(source: Requirement | TestObject, clause: Clause, items: lis
                 cases[iid] = _test_case(by_id[iid], entry)
                 reasons.pop(iid, None)
     gaps = [Gap(source_id=i.source_id, clause_id=i.clause_id, stage="generate",
-                reason=f"{i.id}: " + "; ".join(reasons.get(i.id) or [NO_CASE]), attempts=attempts)
+                reason=f"{i.id}: " + "; ".join(reasons.get(i.id) or [NO_CASE + call_error]), attempts=attempts)
             for i in items if i.id not in cases]
     return [cases[i.id] for i in items if i.id in cases], gaps
 

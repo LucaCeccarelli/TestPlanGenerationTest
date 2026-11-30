@@ -257,3 +257,16 @@ def test_run_reports_a_deflation_removal_through_its_own_log():
     run(str(FIX / "sample.md"), BatchLLM(list(SCRIPT_PROSE), fallback=TC), model="fake", log=lines.append)
     assert [l for l in lines if l.startswith("deflation rule (b): dropped CI-REQ-5.4-1")]
     assert [l for l in lines if "coverage items dropped as duplicates" in l]
+
+
+def test_run_gives_up_when_generation_produces_nothing(monkeypatch):
+    class NoCaseLLM(BatchLLM):
+        def complete(self, prompt, schema):
+            if schema is TestCaseBatch:
+                return schema.model_validate({"cases": []})
+            return super().complete(prompt, schema)
+
+    monkeypatch.setattr("tpg.pipeline.GIVE_UP_AFTER", 1)
+    llm = NoCaseLLM([REQ_52, {"objects": []}], fallback=TC)
+    with pytest.raises(RuntimeError, match="no test case"):
+        run(str(FIX / "sample.md"), llm, model="fake", clause_ids=["5.2"])

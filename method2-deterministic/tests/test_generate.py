@@ -240,3 +240,9 @@ def test_the_case_does_not_repeat_an_applicability_the_model_already_stated(fake
     stated = {**DRAFT, "preconditions": ["The extended profile is in use", "a session is open"]}
     cases, _ = generate_source(OBJ, CLAUSE, [ITEM_APPLIES], fake_llm([reply([ITEM_APPLIES], stated)]))
     assert cases[0].preconditions == ["The extended profile is in use", "a session is open"]
+
+
+def test_a_gap_left_by_failed_calls_keeps_the_error(fake_llm):
+    llm = fake_llm([LLMError("unterminated JSON in reply")] * 3)
+    cases, gaps = generate_source(OBJ, CLAUSE, [ITEM_PRESENCE], llm)
+    assert cases == [] and "unterminated JSON in reply" in gaps[0].reason

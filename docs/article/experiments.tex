@@ -434,7 +434,11 @@ Everything upstream of generation improved: the table clauses that had
 truncated are now read, the object count rises by a factor of 1.73, and the
 structural match on the comparable basis rises from 22.5\,\% to 34.9\,\%. The
 generation stage, however, returned no test case in this run, so judge
-coverage and precision are void, not low, and remain to be measured.
+coverage and precision are void, not low, and remain to be measured. The
+cause was found by replaying one call: the schema sent for a batch of cases
+declared every field optional, and under schema-constrained decoding
+\texttt{qwen3.8:27b} then repeated one token until the model server aborted
+the reply; the same call succeeds once the fields are declared required.
 
 \begin{table}[t]
   \centering

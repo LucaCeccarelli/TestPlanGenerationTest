@@ -17,6 +17,7 @@ B3 — BERTScore self-evaluation:
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 from langchain_community.vectorstores import FAISS
@@ -27,7 +28,8 @@ from axis_a.indexer import load_bm25_index, load_index
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CHAT_MODEL = "llama3.2"
+# TPG_CHAT_MODEL selects the model of a run without editing the code, e.g. qwen3.8:27b.
+DEFAULT_CHAT_MODEL = os.environ.get("TPG_CHAT_MODEL", "llama3.2")
 
 # B3
 BERTSCORE_THRESHOLD: float = 0.80

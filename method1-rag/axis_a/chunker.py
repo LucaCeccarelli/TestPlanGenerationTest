@@ -61,13 +61,16 @@ CHUNK_OVERLAP = 64
 # Page markers injected by pdf_extractor.pages_to_marked_text().
 PAGE_MARKER_RE: re.Pattern[str] = re.compile(r"<!-- PAGE (\d+) -->")
 
-# Section headers at the start of a line, e.g. "7.2.1 Device engagement".
-SECTION_RE: re.Pattern[str] = re.compile(r"^(\d+(?:\.\d+)+)\s+\S", re.MULTILINE)
-
-# Same pattern used to split the full text into clause units (multiline).
-_CLAUSE_SPLIT_RE: re.Pattern[str] = re.compile(
-    r"(?m)^(\d+(?:\.\d+)+)\s+\S.*$"
+# A heading candidate: a clause number alone on its line or followed by a title, e.g.
+# "   7.2.1 Device engagement", "9  Security mechanisms", "B.1.2.1 IACA root certificate".
+# The line may be indented (the extractor reproduces the page layout). Components have at most
+# two digits, which already excludes most object identifiers ("1.0.18013.5.1").
+HEADING_RE: re.Pattern[str] = re.compile(
+    r"(?m)^[ \t]*((?:\d{1,2}|[A-Z])(?:\.\d{1,2}){0,6})(?:[ \t]+([A-Za-z][^\n]*))?[ \t]*$"
 )
+ANNEX_RE: re.Pattern[str] = re.compile(r"(?m)^[ \t]*Annex[ \t]+([A-Z])[ \t]*$")
+# Numbers that may be missing between two accepted headings of the same level.
+MAX_SKIP = 2
 
 # Modal verb scan — longest alternatives first so "shall not" beats "shall".
 MODAL_RE: re.Pattern[str] = re.compile(
@@ -76,14 +79,18 @@ MODAL_RE: re.Pattern[str] = re.compile(
 )
 
 # A3: Cross-reference pattern — §7.2.1 / clause 5 / section 4.3 / table 2 / annex B
+# A bare multi-level number after "see", "in", ... is the ISO way ("see 7.4.3"). Table numbers
+# are not clause numbers and are not references.
 CROSS_REF_RE: re.Pattern[str] = re.compile(
-    r"(?:§\s*|(?:clause|section|table|annex)\s+)(\d[\d.]*)",
+    r"(?:§\s*|\b(?:clause|section)\s+)(\d+(?:\.\d+)*)"
+    r"|\bannex\s+([A-Z](?:\.\d+)*)\b"
+    r"|\b(?:see|in|to|of|with)\s+((?:\d+|[A-Z])(?:\.\d+)+)",
     re.IGNORECASE,
 )
 
 # A3: Terms-and-definitions section detector — matches "2 Terms…" or "3 Terms…"
 _DEFINITIONS_SECTION_RE: re.Pattern[str] = re.compile(
-    r"(?m)^\d+(?:\.\d+)?\s+Terms?\s+and\s+[Dd]efinitions?.*$"
+    r"(?m)^[ \t]*(\d+)(?:\.\d+)?\s+Terms?\s+and\s+[Dd]efinitions?.*$"
 )
 
 # A3: Definition entry patterns:
@@ -93,6 +100,58 @@ _DEFINITION_ENTRY_RE: re.Pattern[str] = re.compile(
     r"^([A-Za-z][A-Za-z0-9 /()_-]{1,60}?)\s*(?::|—|–)\s*(.+)$",
     re.MULTILINE,
 )
+
+
+# ---------------------------------------------------------------------------
+# Heading detection
+# ---------------------------------------------------------------------------
+
+def _heading_parts(number: str) -> list[int]:
+    """"7.2.1" -> [7, 2, 1]; an annex letter sorts after every numbered clause."""
+    head, *rest = number.split(".")
+    first = ord(head) - ord("A") + 100 if head.isalpha() else int(head)
+    return [first] + [int(x) for x in rest]
+
+
+def _follows(previous: str | None, number: str) -> bool:
+    """True when *number* can be the next heading after *previous* in reading order.
+
+    This is what tells a heading from an object identifier, a table row or a wrapped
+    cross-reference that happens to start a line: headings come in order. Up to MAX_SKIP
+    numbers may be missing at one level, because the extractor loses some heading lines;
+    top-level clauses must follow one another exactly.
+    """
+    if previous is None:
+        return True
+    a, b = _heading_parts(previous), _heading_parts(number)
+    if b[: len(a)] == a:  # a descendant of the previous heading
+        return len(b) > len(a) and all(1 <= x <= MAX_SKIP for x in b[len(a):])
+    if a[: len(b)] == b:  # an ancestor: already passed
+        return False
+    i = next(k for k, (x, y) in enumerate(zip(a, b)) if x != y)
+    step = b[i] - a[i]
+    if i == 0 and a[0] < 100 <= b[0]:
+        step = b[0] - 99  # from the last numbered clause to Annex A
+    return 1 <= step <= (1 if i == 0 else MAX_SKIP) and all(x <= MAX_SKIP for x in b[i + 1:])
+
+
+def find_headings(text: str) -> list[tuple[int, str]]:
+    """Return ``(char_offset, clause_number)`` for every heading of *text*, in order."""
+    candidates = [
+        (m.start(), m.group(1))
+        for m in HEADING_RE.finditer(text)
+        # a number alone on its line is a heading only with several levels ("3.1"), and a
+        # single letter never is: "A" starts too many sentences
+        if "." in m.group(1) or (m.group(2) and m.group(1).isdigit())
+    ]
+    candidates += [(m.start(), m.group(1)) for m in ANNEX_RE.finditer(text)]
+    headings: list[tuple[int, str]] = []
+    previous: str | None = None
+    for offset, number in sorted(candidates):
+        if _follows(previous, number):
+            headings.append((offset, number))
+            previous = number
+    return headings
 
 
 # ---------------------------------------------------------------------------
@@ -133,12 +192,16 @@ def extract_definitions_section(text: str) -> dict[str, str]:
     if not match:
         return {}
 
-    # Find where the next top-level or second-level section begins after the
-    # definitions heading so we don't parse beyond it.
-    section_start = match.start()
-    next_section = _CLAUSE_SPLIT_RE.search(text, match.end())
-    section_end = next_section.start() if next_section else len(text)
-    defs_block = text[section_start:section_end]
+    # The block runs to the next top-level clause, so that the numbered entries (3.1, 3.2, ...)
+    # stay inside it.
+    section_start = match.end()
+    top_level = match.group(1)
+    section_end = next(
+        (offset for offset, number in find_headings(text)
+         if offset > section_start and "." not in number and number != top_level),
+        len(text),
+    )
+    defs_block = PAGE_MARKER_RE.sub("", text[section_start:section_end])
 
     definitions: dict[str, str] = {}
     for entry in _DEFINITION_ENTRY_RE.finditer(defs_block):
@@ -146,6 +209,22 @@ def extract_definitions_section(text: str) -> dict[str, str]:
         definition = entry.group(2).strip()[:200]
         if term and definition and len(term) > 1:
             definitions[term] = definition
+
+    # ISO layout: the entry number, the term alone on a line, then the definition.
+    # ponytail: a term is recognised as a short line (at most 4 words) followed by text; the
+    # entry numbers are often garbled by the extractor and cannot be relied on. A font-aware
+    # extractor would give the terms exactly.
+    lines = [ln.strip() for ln in defs_block.splitlines() if ln.strip()]
+    term: str | None = None
+    for line in lines:
+        is_term = (
+            len(line.split()) <= 4 and len(line) <= 40
+            and line[0].isalpha() and line[-1] not in ".;:,"
+        )
+        if is_term:
+            term = line.lower()
+        elif term and term not in definitions and line[0].isalpha():
+            definitions[term] = line[:200]
 
     logger.debug("Extracted %d term definitions from norm text", len(definitions))
     return definitions
@@ -196,14 +275,14 @@ def resolve_cross_references(
     section_map: dict[str, str] = {}
     for chunk in chunks:
         if chunk.section and chunk.section not in section_map:
-            section_map[chunk.section] = chunk.text[:150]
+            section_map[chunk.section] = " ".join(chunk.text.split())[:150]  # layout padding aside
 
     updated: list[RequirementChunk] = []
     for chunk in chunks:
         refs: list[str] = []
         seen: set[str] = set()
         for match in CROSS_REF_RE.finditer(chunk.text):
-            ref_section = match.group(1).rstrip(".")
+            ref_section = next(g for g in match.groups() if g).rstrip(".")
             if ref_section in seen or ref_section == chunk.section:
                 continue
             seen.add(ref_section)
@@ -245,7 +324,7 @@ def _page_offsets(text: str) -> list[tuple[int, int]]:
 
 def _section_offsets(text: str) -> list[tuple[int, str]]:
     """Return sorted ``(char_offset, section_number)`` pairs for all headers."""
-    return [(m.start(), m.group(1)) for m in SECTION_RE.finditer(text)]
+    return find_headings(text)
 
 
 def _value_at(
@@ -270,20 +349,18 @@ def _split_into_clause_units(text: str) -> list[tuple[str, str, int]]:
     A preamble block (text before the first header) is returned as
     ``("", preamble_text, 0)``.
     """
-    matches = list(_CLAUSE_SPLIT_RE.finditer(text))
-    if not matches:
+    headings = find_headings(text)
+    if not headings:
         return [("", text, 0)]
 
     units: list[tuple[str, str, int]] = []
 
-    preamble = text[: matches[0].start()]
+    preamble = text[: headings[0][0]]
     if preamble.strip():
         units.append(("", preamble, 0))
 
-    for idx, match in enumerate(matches):
-        section_number = match.group(1)
-        body_start = match.start()
-        body_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+    for idx, (body_start, section_number) in enumerate(headings):
+        body_end = headings[idx + 1][0] if idx + 1 < len(headings) else len(text)
         body = text[body_start:body_end]
         units.append((section_number, body, body_start))
 
@@ -311,14 +388,7 @@ def _make_chunk(
 
     page_start = int(_value_at(page_offsets, start_offset, 1))  # type: ignore[arg-type]
 
-    if forced_section:
-        section = forced_section
-    else:
-        inner_match = SECTION_RE.search(raw_text)
-        if inner_match is not None and inner_match.start() < len(raw_text) // 2:
-            section = inner_match.group(1)
-        else:
-            section = str(_value_at(section_offsets, start_offset, ""))
+    section = forced_section or str(_value_at(section_offsets, start_offset, ""))
 
     modals = scan_modals(clean_text)
     return RequirementChunk(

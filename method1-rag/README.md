@@ -109,6 +109,26 @@ python scripts/run_axis_c.py \
   --index data/output/index/faiss_index
 ```
 
+### Model
+
+`TPG_CHAT_MODEL` selects the Ollama model of every agent (default `llama3.2`):
+
+```bash
+TPG_CHAT_MODEL=qwen3.8:27b ./run_all.sh
+```
+
+### Export for the common evaluation
+
+The article scores the three methods with the same judge. This reshapes a generated plan into the
+flat JSON that judge reads (one requirement per source chunk, one test case per generated case):
+
+```bash
+python scripts/export_for_eval.py \
+  data/output/test_plans/iso_18013_5_test_plan.json \
+  data/output/chunks/iso_18013_5_chunks.jsonl \
+  plan_for_eval.json
+```
+
 ### Cohen's kappa — compare Auditor verdicts against human annotations
 
 ```bash

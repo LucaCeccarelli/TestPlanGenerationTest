@@ -69,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
                    log=lambda s: print(s, file=sys.stderr), use_model=not args.no_model,
                    use_grammar=not args.no_grammar, deflate=not args.no_deflate, batch=not args.no_batch,
                    out=args.out)
-    except ValueError as e:
+    except (ValueError, RuntimeError) as e:
         _err(str(e))
         return 1
     try:

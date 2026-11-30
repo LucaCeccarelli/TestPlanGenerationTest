@@ -23,6 +23,7 @@ from tpg.model import assemble, extract_objects
 from tpg.models import CoverageItem, Gap, ICSItem, Source, TestCase, TestPlan
 
 DUE = ("mandatory", "optional")
+GIVE_UP_AFTER = 25  # sources answered without a single test case before generation is abandoned
 PARTIAL_SUFFIX = ".partial.json"
 JOURNAL_SUFFIX = ".cases.jsonl"
 
@@ -119,12 +120,16 @@ def run(path: str, llm, model: str, clause_ids: list[str] | None = None, attempt
         log(f"wrote {partial}: every stage but generation")
     cases: list[TestCase] = []
     gen_gaps: list[Gap] = []
-    for unit in _units(items, batch):
+    for done, unit in enumerate(_units(items, batch), 1):
         got, unit_gaps = generate(unit, reqs, objs, clauses, llm, attempts, log, batch)
         cases += got
         gen_gaps += unit_gaps
         if journal:
             _append(journal, [("test_case", c) for c in got] + [("gap", g) for g in unit_gaps])
+        if not cases and done >= GIVE_UP_AFTER:
+            # one run spent 126 hours writing nothing but gaps: stop while it costs minutes
+            raise RuntimeError(f"generation produced no test case for the first {done} sources; "
+                               f"last gap: {gen_gaps[-1].reason}")
     log(f"{len(cases)} test cases, {len(gen_gaps)} gaps")
     plan = build_plan(_source(path, digest, model), reqs, objs, ics, items, cases, gaps + model_gaps + gen_gaps)
     log(f"plan: {len(plan.traceability)} traceability links, {len(plan.gaps)} gaps")

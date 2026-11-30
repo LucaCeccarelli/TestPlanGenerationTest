@@ -92,6 +92,9 @@ class OllamaLLM:
         key = api_key if api_key is not None else os.environ.get("OLLAMA_API_KEY")
         self.headers = {"Authorization": f"Bearer {key}"} if key else {}
         self.timeout = timeout if timeout is not None else float(os.environ.get("OLLAMA_TIMEOUT", 120))
+        # TPG_NUM_CTX asks for a context window per request. Without it the server default applies, and
+        # Ollama picks 4096 tokens on a GPU under 24 GB, less than a batched generation prompt and its reply.
+        self.options = {"temperature": 0} | ({"num_ctx": int(n)} if (n := os.environ.get("TPG_NUM_CTX")) else {})
         self._client = None
 
     def _get_client(self):
@@ -114,7 +117,7 @@ class OllamaLLM:
             messages=[{"role": "user", "content": prompt}],
             format=schema.model_json_schema(),
             think=False,
-            options={"temperature": 0},
+            options=self.options,
         )
         return resp.message.content or ""
 

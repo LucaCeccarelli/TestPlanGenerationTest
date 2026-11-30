@@ -183,3 +183,30 @@ def test_defined_terms_injection() -> None:
     assert "mdl reader" in dt
     assert "biometric verification" in dt
     assert "issuer" not in dt, "'issuer' should not be injected — not in chunk text"
+
+
+def test_headings_indented_annex_and_not_oids() -> None:
+    """Headings are found when indented, at the top level and in annexes; an object
+    identifier, a table row and a sentence starting with "A" are not headings."""
+    from axis_a.chunker import find_headings
+
+    text = (
+        "     7  Data model\n"
+        "     7.1 General\n"
+        "text that refers to\n"
+        "     2.5.29.15 keyUsage\n"          # OID
+        "     1.0.18013.5.1 mdl\n"           # OID
+        "     3  Data Request Denied\n"      # table row
+        "     7.3 nameSpace and DocType\n"   # lower-case title, 7.2 lost by the extractor
+        "     7.3.1\n"                       # number alone on its line
+        "     General\n"
+        "     10 OK\n"                       # table row, not clause 10
+        "     8  Transactions\n"
+        "                    Annex A\n"
+        "     A mDL holder presents the mDL.\n"
+        "     A.1 Use cases\n"
+        "     B.1.2.1 IACA root certificate\n"  # kept although B, B.1 and B.1.2 were lost
+    )
+    assert [n for _, n in find_headings(text)] == [
+        "7", "7.1", "7.3", "7.3.1", "8", "A", "A.1", "B.1.2.1",
+    ]

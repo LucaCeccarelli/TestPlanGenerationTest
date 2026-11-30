@@ -12,7 +12,7 @@ import json
 import re
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Modality = Literal["shall", "shall_not", "should", "should_not", "may"]
 ObjectKind = Literal["field", "structure", "message", "parameter", "value", "behaviour"]
@@ -315,7 +315,14 @@ class TestCaseDraft(BaseModel):
 class TestCaseBatchEntry(TestCaseDraft):
     """One entry of a batched reply: the draft fields plus the id of the coverage item it answers. Every
     field carries a default, the id included, so one incomplete entry costs that entry alone instead of
-    the whole batch: `check_test_case` then names the empty field and only that id is re-prompted."""
+    the whole batch: `check_test_case` then names the empty field and only that id is re-prompted.
+
+    The defaults are for validation only. The JSON schema sent to the model marks every field required:
+    with all of them optional, `qwen3.8:27b` under Ollama's schema-constrained decoding repeated one
+    token until the server aborted the call ("token repeat limit reached"), on every batch of a
+    126-hour run, and the same call succeeds once the fields are required."""
+    model_config = ConfigDict(json_schema_extra=lambda schema: schema.update(required=list(schema["properties"])))
+
     coverage_item_id: str = ""
     objective: str = ""
     steps: list[str] = Field(default_factory=list)

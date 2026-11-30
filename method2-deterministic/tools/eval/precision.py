@@ -49,12 +49,26 @@ def main(plan_path, std_path, out_path, n=60, model=None, seed=1):
                          "text": "object " + json.dumps({k: v for k, v in o.items() if k in ("name", "kind", "direction", "presence", "condition", "type", "value_domain", "size", "relations") and v}, ensure_ascii=False)}
     src = lambda t: t.get("source_id") or t["requirement_id"]
     clauses = {c.id: c for c in ingest(std_path)}
+    # A plan written by another tool may number its clauses differently, or quote a table row as
+    # another extractor rendered it: the quote is looked up on letters and digits only, in its clause
+    # first and then in the whole standard.
+    def flat(text):
+        keep = [i for i, ch in enumerate(text) if ch.isalnum()]
+        return "".join(text[i] for i in keep).lower(), keep
+    def locate(flat_text, keep, quote):
+        key = "".join(ch for ch in quote.lower() if ch.isalnum())[:30]
+        j = flat_text.find(key) if key else -1
+        return keep[j] if j >= 0 else -1
+    whole = " ".join(c.text for c in clauses.values()); whole_flat = flat(whole)
     random.seed(seed); sample = random.sample(plan["test_cases"], min(n, len(plan["test_cases"])))
     results = []; t0 = time.time()
     for i, t in enumerate(sample, 1):
         r = reqs[src(t)]; c = clauses.get(r["clause_id"])
         text = c.text if c else ""
-        pos = text.lower().find(r["source_quote"].lower()[:40]); pos = max(pos, 0)
+        pos = locate(*flat(text), r["source_quote"])
+        if pos < 0 and (elsewhere := locate(*whole_flat, r["source_quote"])) >= 0:
+            text, pos = whole, elsewhere
+        pos = max(pos, 0)
         ctx = text[max(0, pos-700): pos+900]
         prompt = PROMPT.format(clause_id=r["clause_id"], context=ctx, req_id=r["id"], modality=r["modality"], req_text=r["text"],
                                quote=r["source_quote"][:300], tc_id=t["id"], kind=t["kind"], objective=t["objective"],
