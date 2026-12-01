@@ -1,0 +1,19 @@
+[project]
+name = "planharness"
+version = "0.1.0"
+description = "A harness that drives a language model to write a conformance test plan from a standard"
+requires-python = ">=3.12"
+dependencies = ["ollama", "claude-agent-sdk", "pydantic", "pymupdf"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[project.scripts]
+planharness = "planharness.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["planharness"]

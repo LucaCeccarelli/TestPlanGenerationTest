@@ -8,7 +8,7 @@ running example). They are compared in one article.
 |---|---|---|
 | `method1-rag/` | Agentic RAG pipeline: axes A (extract and index), B (agents generate), C (audit) | the former `TestPlanGeneration` repository |
 | `method2-deterministic/` | Deterministic pipeline `tpg`: fixed stages, the LLM only extracts and writes | the former `TestPlanGenerationTest` repository |
-| `method3-harness/` | The same task given to an industrial agentic harness (Claude Code) | not started |
+| `method3-harness/` | The same task given to an agentic harness: Claude Code (`claude-code/`, two runs) and a purpose-built one (`custom/`, to be designed) | new |
 | `docs/article/` | The article, common to the three methods | |
 | `docs/project/` | Project-level documents: the project specification (`project_specifications.tex`, in French) and its bibliography | |
 
