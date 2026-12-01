@@ -26,7 +26,7 @@ def last_id(journal, prefix):
 
 def req(name, quote, modality, role):
     return ("record_requirement", dict(name=name, text=quote, modality=modality, conditions=[], applies_when=[],
-                                       source_quote=quote, role=role))
+                                       source_quote=quote, role=role, direction="received"))
 
 
 def obj(name, quote, presence):
@@ -435,3 +435,35 @@ def test_resume_after_a_crash_before_unit_done(tmp_path, sample_pdf, phase, unit
     store = run(sample_pdf, str(out), ScriptedProvider(make(out)), log=lambda s: None)
     assert store.gaps and counts(store) == counts(full) and _gaps(store) == _gaps(full)
     assert len(sessions(store, phase)) == len(sessions(full, phase))  # nothing reran
+
+
+def test_parallel_units_give_the_same_plan(tmp_path, sample_pdf):
+    def by_name(journal, name):
+        s = Store.open(journal)
+        return next(r.id for r in s.requirements.values() if r.name == name)
+
+    def analyst(journal):  # like good_analyst, but it finds its own records while another unit writes
+        def script(packet):
+            unit = re.search(r"^Unit: clause (\S+)", packet, re.M)[1]
+            if unit == "2.1":
+                yield req("send", S21[0], "shall", "reader")
+                yield cond(by_name(journal, "send"))
+                yield req("nonce", S21[1], "may", "reader")
+                yield cond(by_name(journal, "nonce"), "boundary_value_analysis", {"min": "8 bytes", "max": "64 bytes"})
+            else:
+                yield req("answer", S22, "shall", "device")
+                yield cond(by_name(journal, "answer"))
+                yield obj("status", "Field status is mandatory.", "mandatory")
+                yield obj("detail", "Field detail is optional.", "optional")
+            yield "finish_unit", {}
+        return script
+
+    def go(out, parallel):
+        journal = str(out / "work" / "journal.jsonl")
+        return run(sample_pdf, str(out), ScriptedProvider(good(out, analyst=analyst(journal))), log=lambda s: None,
+                   parallel=parallel)
+
+    one, four = go(tmp_path / "one", 1), go(tmp_path / "four", 4)
+    assert counts(four) == counts(one) and four.done("review") and four.gaps == []
+    assert len(set(four.test_cases)) == len(four.coverage_items)  # no id was given twice
+    assert sorted(i.purpose for i in four.coverage_items.values()) == sorted(i.purpose for i in one.coverage_items.values())

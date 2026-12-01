@@ -11,6 +11,8 @@ Code given one prompt (see [`../claude-code/`](../claude-code/README.md))? What 
 share (input, rules, output format, scoring) is in [`../README.md`](../README.md). The design, with
 the reasons for each choice, is in
 [`docs/superpowers/specs/2026-11-30-custom-harness-design.md`](docs/superpowers/specs/2026-11-30-custom-harness-design.md).
+What each full run showed, and what was changed after it, is in [`docs/versions.md`](docs/versions.md).
+This page describes version 2.
 
 ## How it works
 
@@ -23,7 +25,7 @@ after that becomes a gap, that is, a recorded reason why something is missing.
 | Phase | Agent (unit) | What it does | Complete when |
 |---|---|---|---|
 | P1 Plan | planner (the whole outline) | Groups clauses into feature sets, gives each its test techniques and a completion criterion, excludes clauses with a reason | Every clause with a normative sentence is in exactly one feature set or excluded |
-| P2 Analyse | analyst (one clause) | Records requirements and objects, each with a verbatim quote; sets ICS conditions; records test conditions with a technique | Every normative sentence has a requirement or a gap; every requirement has a test condition or a gap targeting it; every object has a test condition, a gap targeting it, or at least one ICS-derived coverage item |
+| P2 Analyse | analyst (one clause) | Records requirements and objects, each with a verbatim quote; sets ICS conditions; records test conditions with a technique | Every normative sentence has a requirement or a gap; every requirement has a test condition or a gap targeting it; every object has a test condition or a gap targeting it (an object of which the text states only the presence may rest on its ICS-derived items) |
 | P3 Design | designer (one source, at most 10 coverage items) | Marks coverage items infeasible, writes one test case per feasible item | Every coverage item has a test case, an infeasibility reason or a gap |
 | P4 Review | reviewer (a sample per feature set: the first case of each source in turn, three cases in all) | Judges test cases against the clause text | A rejected case goes back to the designer once; rejected twice, it becomes a gap |
 | P5 Assemble | code, no model | Writes the plan, the ICS, the report and the run record | Traceability is closed; each feature set's completion criterion is reported beside its coverage |
@@ -34,6 +36,24 @@ The model decides the test strategy (how clauses group into feature sets, and wh
 set gets), what to read and record, which technique fits a condition, which coverage items are
 infeasible, and the content of every test case. The line matters: if the order of every model call
 were fixed in code, this would be the deterministic pipeline of method 2 again.
+
+### Which side is tested
+
+Every requirement and object is recorded from the point of view of one role, the implementation
+under test, with a direction: received, produced or internal. A tester can send anything to an
+implementation, but can only observe what it produces. The coverage items follow from that:
+
+| Source | Items derived |
+|---|---|
+| Received | A valid value is accepted; an invalid one (a wrong class, a value outside a bound, a broken rule) is detected |
+| Produced or internal | Each class, bound and rule is checked on what the implementation produces. Nothing invalid is addressed to it |
+
+What a receiver must do with invalid data is tested only from the requirements and objects recorded
+as received by that receiver.
+
+An object also gets one item for each attribute the text states (type, value domain, size), whatever
+technique the analyst then picks. A property between two objects is recorded with the `relation`
+technique, which is allowed in every clause.
 
 ## Standards used
 
@@ -59,6 +79,10 @@ ISO/IEC 18013-5: mDL, mDL reader, issuing authority).
 | A requirement granting an option (`may`, `should`, `should not`) | "The implementation does X", yes or no, status `o` |
 | A set of alternatives of which at least one is required | One item per alternative, status `o.n`, same group |
 | A value left to the implementation (a time-out, a size) | A value item: the supplier states the value, and it becomes a test input |
+
+An item needs a role: when roles are declared, a source that leaves a choice is refused without one.
+For an optional object, the case that checks its absence is a valid-behaviour case: an option not
+taken is conforming.
 
 A test case's `ics_selection` lists the ICS items that must be answered yes for it to apply; an id
 prefixed with `!` (used by the cases that check an `absence`) means the case applies when that item
@@ -102,6 +126,7 @@ uv run planharness run ../input/iso_18013_5.pdf --out ~/tpg-custom-fable --provi
 | `--provider` | `ollama` (default) or `claude-code`. See below. |
 | `--model` | The model name. Default `qwen3.8:27b` for `ollama`, `claude-fable-5-2` for `claude-code`. |
 | `--reviewer-model` | A different model for the reviewer, with the same provider. Default: the main model. |
+| `--parallel N` | Work on N analyse or design units at the same time. Default 1. The plan does not depend on N. Useful when the provider serves several requests at once (Claude Code); leave it at 1 for a server that answers one request at a time, where it only makes each session slower. |
 | `--clauses` | Comma-separated clause ids, for a partial run, for example `8.2.1.1,9.2.2.4`. Each id selects that clause and all its sub-clauses (`8.2` selects `8.2`, `8.2.1`, `8.2.1.1`...). Only the units and the planner's outline are restricted: `read_clause` and `search_standard` still see the whole document. An id that matches no clause is an error (exit 2). Default: all clauses. |
 
 Two environment variables are read by the `ollama` provider:

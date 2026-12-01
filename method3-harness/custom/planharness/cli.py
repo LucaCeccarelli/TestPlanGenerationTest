@@ -19,6 +19,8 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--model")
     r.add_argument("--reviewer-model")
     r.add_argument("--clauses", help="comma-separated clause ids; each selects the clause and its sub-clauses")
+    r.add_argument("--parallel", type=int, default=1, metavar="N",
+                   help="analyse and design units worked on at the same time (default 1: one after the other)")
     return p
 
 
@@ -30,6 +32,9 @@ def main(argv: list[str] | None = None) -> int:
     if not Path(args.pdf).is_file():
         print(f"error: no such PDF: {args.pdf}", file=sys.stderr)
         return 1
+    if args.parallel < 1:
+        print("error: --parallel must be at least 1", file=sys.stderr)
+        return 2
     model = args.model or DEFAULT_MODEL[args.provider]
     ids = [c.strip() for c in args.clauses.split(",") if c.strip()] if args.clauses else None
     document = ingest(args.pdf)
@@ -40,7 +45,8 @@ def main(argv: list[str] | None = None) -> int:
     provider = get_provider(args.provider, model)
     reviewer = get_provider(args.provider, args.reviewer_model) if args.reviewer_model else None
     try:
-        store = run(args.pdf, args.out, provider, ids, reviewer, log=lambda s: print(s, flush=True))
+        store = run(args.pdf, args.out, provider, ids, reviewer, log=lambda s: print(s, flush=True),
+                    parallel=args.parallel)
         if not store.feature_sets:
             print("error: the plan has no feature set, so there is nothing to test. The journal is kept.",
                   file=sys.stderr)

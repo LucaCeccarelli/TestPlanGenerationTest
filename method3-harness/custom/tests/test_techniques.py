@@ -94,3 +94,51 @@ def case(item_id, review="pending"):
 def test_coverage_counts_infeasible_apart():  # 29119-4 6.1: covered, identified, infeasible
     items = [item("a"), item("b"), item("c", feasible=False)]
     assert coverage(items, [case("a"), case("b", "rejected"), case("c")]) == (1, 3, 1)
+
+
+# ---- the side of the source ----------------------------------------------------------------------------------
+def drafts(technique, parameters, **source):
+    return enumerate_items(cond(technique, parameters), OBJ.model_copy(update=source))
+
+
+def test_nothing_invalid_is_addressed_to_the_producer():
+    """The tester cannot inject an invalid value into the implementation that produces it: each rule is checked
+    on the output, and it gets no invalid-behaviour item."""
+    alone = drafts("syntax", {"alternatives": [], "rules": ["r"]}, direction="produced")
+    assert [(d[0], d[2]) for d in alone] == [("encoding_valid", "valid_behaviour")]
+    assert alone[0][3] == "Verify that Size, as produced by the implementation, satisfies the rule r."
+    assert [(d[0], d[2]) for d in drafts("syntax", {"alternatives": [], "rules": ["r"]})] == [
+        ("encoding_invalid", "invalid_behaviour")]  # received: the violation is what is sent
+    assert [d[0] for d in drafts("boundary_value_analysis", {"min": "1", "max": None}, direction="produced")] == [
+        "boundary_min"]
+    assert [d[0] for d in drafts("requirement", {}, direction="internal")] == ["nominal"]
+    assert [d[0] for d in drafts("requirement", {})] == ["nominal", "negative"]
+
+
+def test_a_condition_always_yields_an_item():
+    only_invalid = drafts("equivalence_partitioning", {"valid": [], "invalid": ["zero"]}, direction="produced")
+    assert [(d[0], d[2]) for d in only_invalid] == [("value_valid", "valid_behaviour")]
+    assert "never takes a value in the invalid partition zero" in only_invalid[0][3]
+
+
+def test_relation_gives_consistency_items():
+    p = {"related": "Total", "rule": "Size is not larger than Total"}
+    assert parameter_errors("relation", p) == [] and parameter_errors("relation", {"related": "Total"}) != []
+    assert [(d[0], d[1], d[2]) for d in drafts("relation", p)] == [
+        ("consistency", "nominal", "valid_behaviour"), ("consistency", "negative", "invalid_behaviour")]
+    assert [(d[0], d[2]) for d in drafts("relation", p, direction="produced")] == [("consistency", "valid_behaviour")]
+
+
+def test_requirement_violations_one_item_each_and_none_for_a_permission():
+    from planharness.models import Requirement
+    r = Requirement(id="R-1", clause_id="5", name="verify", text="The reader shall verify the signature.",
+                    modality="shall", conditions=[], applies_when=[], source_quote="q", role=None)
+    c = TestCondition(id="c1", source_id="R-1", description="d", priority="high", technique="requirement",
+                      parameters={"violations": ["wrong key", "altered payload"]})
+    d = enumerate_items(c, r)
+    assert [(x[0], x[2]) for x in d] == [("nominal", "valid_behaviour"), ("negative", "invalid_behaviour"),
+                                         ("negative", "invalid_behaviour")]
+    assert d[1][3] == "Check that this violation is detected: wrong key (of verify: The reader shall verify the signature)."
+    assert [x[0] for x in enumerate_items(c, r.model_copy(update={"direction": "produced"}))] == ["nominal"]
+    assert [x[0] for x in enumerate_items(c, r.model_copy(update={"modality": "may"}))] == ["nominal"]
+    assert parameter_errors("requirement", {}) == [] and parameter_errors("requirement", {"violations": "x"}) != []

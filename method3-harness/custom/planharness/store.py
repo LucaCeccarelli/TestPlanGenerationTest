@@ -1,4 +1,5 @@
 import json
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,6 +26,7 @@ class Store:
 
     def __init__(self, path: str):
         self.path = path
+        self.lock = threading.RLock()  # held for each tool call and each append when units run in parallel
         self.feature_sets, self.requirements, self.objects, self.ics = {}, {}, {}, {}
         self.conditions, self.coverage_items, self.test_cases = {}, {}, {}
         self.gaps: list[models.Gap] = []
@@ -58,10 +60,11 @@ class Store:
         return store
 
     def _append(self, entry: dict) -> None:
-        entry["ts"] = utc_now()
-        with open(self.path, "a") as f:
-            f.write(json.dumps(entry) + "\n")
-        self._apply(entry)
+        with self.lock:
+            entry["ts"] = utc_now()
+            with open(self.path, "a") as f:
+                f.write(json.dumps(entry) + "\n")
+            self._apply(entry)
 
     def _apply(self, entry: dict) -> None:
         ts = entry.get("ts")

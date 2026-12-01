@@ -7,7 +7,7 @@ from .store import Store
 
 # One accepted parameter value per technique; the shapes techniques.parameter_errors checks (29119-4:2015 5.2).
 PARAMETER_SHAPES: dict[str, dict] = {
-    "requirement": {},
+    "requirement": {"violations": ["<one way what is received can break it; [] if none can be named>"]},
     "equivalence_partitioning": {"valid": ["<a class of valid values>"], "invalid": ["<a class of invalid values>"]},
     "boundary_value_analysis": {"min": "<lowest valid value, or null>", "max": "<highest valid value, or null>"},
     "syntax": {"alternatives": ["<one allowed form>"], "rules": ["<one rule of the definition>"]},
@@ -15,10 +15,12 @@ PARAMETER_SHAPES: dict[str, dict] = {
     "state_transition": {"valid_transitions": ["<state> --<event>--> <state>"],
                          "invalid_events": ["<event that is not allowed in a state>"]},
     "scenario": {"main": "<the main flow>", "alternatives": ["<one alternative flow>"]},
+    "relation": {"related": "<the other object or value>", "rule": "<what must hold between the two>"},
 }
 
 _TECHNIQUES = """Techniques (ISO/IEC/IEEE 29119-4):
-- requirement: a plain obligation; its items check that it is met and that a violation is detected. Fits any clause.
+- requirement: a plain obligation; its items check that it is met and, when the role receives what the obligation \
+is about, that each listed violation is detected. Fits any clause.
 - equivalence_partitioning: an input or field whose values fall into classes that are treated alike (valid classes, \
 invalid classes).
 - boundary_value_analysis: a value with an ordered range or a size limit (a minimum, a maximum).
@@ -26,7 +28,9 @@ invalid classes).
 rules.
 - decision_table: behaviour that depends on a combination of conditions.
 - state_transition: a protocol or session that moves between states on events.
-- scenario: a flow of steps with a main path and alternative paths."""
+- scenario: a flow of steps with a main path and alternative paths.
+- relation: a property that must hold between this source and another object or value (equal to it, derived from \
+it, unique among them, in the same order, consistent with it). Fits any clause."""
 
 _RULES = """Rules:
 1. The standard's text, as shown in the packet or returned by read_clause and search_standard, is your only source. \
@@ -82,15 +86,25 @@ Clauses with 0 normative sentences and informative clauses need no decision.
 1. Read the clause text and its numbered checklist in the packet. The checklist lists the sentences that contain a \
 modal verb.
 2. For each requirement, call record_requirement: name (short), text (the requirement restated in one sentence), \
-modality, conditions (the conditions the text attaches to it), applies_when (the situations it is limited to), \
-source_quote (verbatim), role (see below).
+modality, direction (see below), conditions (the conditions the text attaches to it), applies_when (the situations \
+it is limited to), source_quote (verbatim), role (see below).
 3. For each object, call record_object: name (exact), kind (field, structure, message, parameter, value or \
-behaviour), direction (received: the implementation under test receives it; produced: it produces or sends it; \
-internal), presence, condition (for a conditional object, the condition as stated; else null), type, value_domain and \
-size as stated or null, relations (names of related objects), applies_when, source_quote (verbatim), origin ("prose" \
-for a sentence, "table" for a table row), role.
+behaviour), direction, presence, condition (for a conditional object, the condition as stated; else null), type, \
+value_domain and size as stated or null, relations (names of related objects), applies_when, source_quote \
+(verbatim), origin ("prose" for a sentence, "table" for a table row), role.
+   Fill type, value_domain and size whenever the text states them: the harness derives one coverage item from each.
    Role: when the packet lists declared roles, give the role on every requirement and every object: the declared \
-role whose behaviour or data it concerns. Give null only when the text does not say whom it applies to.
+role whose behaviour or data it concerns. Give null only when the text does not say whom it applies to. A source \
+that leaves a choice to the implementation (an optional or conditional object; may, should, should not) must have a role.
+   Direction is seen from that role, which is the implementation under test. A tester can send anything to an \
+implementation but can only observe what it produces, so the two sides are tested differently:
+   - received: the role receives the object, or the requirement obliges it to check, accept or reject something it \
+receives. A tester can send a valid and an invalid one.
+   - produced: the role produces or sends the object, or the requirement constrains what it produces, sends or does. \
+A tester can only inspect the result.
+   - internal: it cannot be observed from outside the role.
+   When the text obliges a role to verify, accept or reject what another role produced, record that as its own \
+requirement or object, with the verifying role and direction received: tests of invalid data come only from these.
 4. The harness derives an ICS item (a question to the supplier) for every optional or conditional object and every \
 requirement with may, should or should not. Three cases you must signal yourself:
    a. the condition of an option depends on another option: set_ics_condition(source_id, condition, depends_on), \
@@ -101,6 +115,11 @@ group, after recording each alternative as its own requirement or object;
 5. For each requirement and object, call record_test_condition: source_id, description (what is tested, in one \
 sentence), priority (high, medium or low; by default high for shall and shall not, medium for should and should not, \
 low for may), technique (one from the packet's list) and parameters (in the shape shown there). If no technique applies, call record_gap with its id as target and the reason.
+   For a received requirement that obliges the role to verify, accept or reject something, list in "violations" \
+each distinct way the received data can be wrong (one per rule it must satisfy, as the text states them): each gives \
+its own test. For a produced requirement give [].
+   A source may have several test conditions, one per aspect: for example syntax for the encoding of a field, \
+equivalence_partitioning for its values, and relation for each property that ties it to another object.
 6. Each sentence of the checklist must end up quoted by a requirement or object, or in a gap: when a sentence cannot \
 be used, call record_gap with target null and a reason that contains the whole sentence verbatim.
 7. Call finish_unit.
@@ -117,9 +136,15 @@ when the packet lists a value ICS item for the source, use that value as a test 
 declared by the supplier in ICS item <id>"); \
 steps (concrete actions a test engineer can execute without guessing, one action each, in order); expected_result \
 (what the engineer observes; it is not a copy of a step); pass_criteria (how to decide pass or fail).
-3. If an item cannot be tested soundly from the text (no observable outcome, or it depends on what the text does not \
+3. The purpose of an item says which side is tested, and the case must follow it:
+   - "as produced by the implementation": the implementation under test produces the object. The steps make it \
+produce the object by a valid stimulus, then inspect what it produced. Nothing invalid is sent.
+   - "the implementation detects" or "accepts": the implementation under test receives the object. The steps send \
+it the stated value; the expected result is the reaction the text requires (a verification step, an error, a \
+status, the end of the session). Call search_standard to find it when the clause does not state it.
+4. If an item cannot be tested soundly from the text (no observable outcome, or it depends on what the text does not \
 define), call mark_infeasible with the reason instead.
-4. Call finish_unit.""",
+5. Call finish_unit.""",
     "reviewer": """Working method:
 1. The packet shows each pending test case with its coverage item, the quote it rests on and the clause text.
 2. Judge each case on three criteria:
@@ -211,8 +236,10 @@ def _designer(store: Store, clauses: dict[str, Clause], unit: str) -> str:
     c = clauses[s.clause_id]
     what = f"requirement ({s.modality})" if isinstance(s, Requirement) else \
         f"object {s.name} ({s.kind}, {s.direction}, {s.presence})"
+    what += f" ({s.direction})" if isinstance(s, Requirement) else ""
     out = [f"Unit: coverage items of {s.id}, batch {n}.", "",
-           f"Source {s.id}: {what}, role {s.role or 'none'}, clause {c.id} \"{c.title}\".",
+           f"Source {s.id}: {what}, role {s.role or 'none'}, "
+           f"clause {c.id} \"{c.title}\".",
            f"Quote: \"{s.source_quote}\"", "", f"Clause {c.id} text:", c.text, ""]
     ics = [i for i in store.ics.values() if i.source_id == s.id]
     if ics:

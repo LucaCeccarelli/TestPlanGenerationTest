@@ -12,7 +12,8 @@ OTHER = Clause(id="2.2", title="Other", text="Line one.\nThe device shall wait."
                sentences=["Line one.", "The device shall wait."])
 CLAUSES = {"2.1": CLAUSE, "2.2": OTHER}
 REQ_ARGS = {"name": "send", "text": "The reader shall send a request.", "modality": "shall", "conditions": [],
-            "applies_when": [], "source_quote": "The reader shall send a request.", "role": None}
+            "applies_when": [], "source_quote": "The reader shall send a request.", "role": None,
+            "direction": "received"}
 OBJECT_ARGS = {"name": "detail", "kind": "field", "direction": "received", "presence": "mandatory",
                "condition": None, "type": None, "value_domain": None, "size": None, "relations": [],
                "applies_when": [], "source_quote": "Field detail is optional.", "origin": "text", "role": None}
@@ -204,7 +205,7 @@ def tcond(**kw):
 
 
 def test_test_condition_enumerates(store, analyst):
-    call(analyst, "record_requirement", REQ_ARGS | {"modality": "may"})
+    call(analyst, "record_requirement", REQ_ARGS | {"modality": "should"})
     r = call(analyst, "record_test_condition", tcond())
     assert not r.is_error and len(store.conditions) == 1
     new = [c for c in store.coverage_items.values() if c.test_condition_id]
@@ -466,3 +467,29 @@ def test_reviewer_acts_only_on_the_sample(store):
         res = call(r, name, {"test_case_id": "TC-0004"} | args)
         assert res.is_error and "not in this unit's sample" in res.text
     assert not call(r, "reject_case", {"test_case_id": "TC-0003", "defect": "d"}).is_error
+
+
+def test_ics_item_needs_a_role_when_roles_are_declared(store, analyst):
+    may = REQ_ARGS | {"modality": "may", "text": "The request may carry a nonce.",
+                      "source_quote": "The request may carry a nonce of 8 to 64 bytes."}
+    assert not call(analyst, "record_requirement", may).is_error  # no role declared: nothing to ask it of
+    store.event("role", name="reader", description="d")
+    optional = OBJECT_ARGS | {"presence": "optional"}
+    r = call(analyst, "record_object", optional)
+    assert r.is_error and "asked of one role" in r.text and not store.objects
+    assert not call(analyst, "record_object", optional | {"role": "reader"}).is_error
+    assert not call(analyst, "record_object", OBJECT_ARGS | {"name": "other"}).is_error  # mandatory: no ICS item
+    assert call(analyst, "set_ics_value", {"source_id": "O-0002", "what": "its size"}).is_error
+
+
+def test_relation_needs_no_place_in_the_strategy(store, analyst):
+    call(analyst, "record_object", OBJECT_ARGS)
+    r = call(analyst, "record_test_condition", {
+        "source_id": "O-0001", "description": "d", "priority": "high", "technique": "relation",
+        "parameters": {"related": "request", "rule": "detail repeats the request id"}})
+    assert not r.is_error and [i.check for i in store.coverage_items.values()][-2:] == ["consistency", "consistency"]
+
+
+def test_tool_events_name_their_unit(store, analyst):
+    call(analyst, "record_requirement", REQ_ARGS)
+    assert [(e["agent"], e["unit"]) for e in store.events if e["kind"] == "tool"] == [("analyst", "2.1")]

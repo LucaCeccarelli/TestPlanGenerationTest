@@ -60,3 +60,8 @@ def test_run_writes_the_plan(tmp_path, sample_pdf, monkeypatch, capsys):
     assert made == [("ollama", "qwen3.8:27b"), ("ollama", "r")]
     assert (tmp_path / "output" / "plan.json").exists()
     assert "plan.json" in capsys.readouterr().out
+
+
+def test_parallel_must_be_at_least_one(tmp_path, sample_pdf, capsys):
+    assert cli.main(["run", sample_pdf, "--out", str(tmp_path / "out"), "--parallel", "0"]) == 2
+    assert "--parallel" in capsys.readouterr().err

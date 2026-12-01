@@ -12,7 +12,7 @@ Check = Literal["presence", "absence", "encoding_valid", "encoding_invalid", "va
                 "boundary_min", "boundary_max", "boundary_outside", "consistency", "condition_true",
                 "condition_false", "nominal", "negative", "boundary", "capability", "inopportune", "reference"]
 Technique = Literal["equivalence_partitioning", "boundary_value_analysis", "syntax", "decision_table",
-                    "state_transition", "scenario", "requirement"]
+                    "state_transition", "scenario", "requirement", "relation"]
 Priority = Literal["high", "medium", "low"]
 Stage = Literal["extract", "model", "generate"]
 
@@ -48,6 +48,9 @@ class Requirement(Record):
     applies_when: list[str]
     source_quote: str
     role: str | None
+    # Viewpoint of `role` (X.291: the tester observes what the implementation produces and controls what it
+    # receives). The default keeps journals written before this field existed loadable.
+    direction: Direction = "received"
 
 
 class TestObject(Record):

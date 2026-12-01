@@ -57,11 +57,13 @@ def open_details(store: Store, clauses: dict[str, Clause], phase: Literal["plan"
                 out.append(("sentence", sentence,
                             f"Sentence not accounted for in clause '{unit}': \"{sentence}\" -- record a requirement "
                             "or object quoting it, or a gap whose reason quotes it."))
-        for s in sources:  # an object may rest on its ICS-derived items alone (X.291 10.4 a); a requirement may not
+        # an object of which the text states only the presence may rest on its ICS-derived items alone
+        # (X.291 10.4 a); one with a stated type, value domain or size may not, nor may a requirement
+        for s in sources:
             if not any(c.source_id == s.id for c in store.conditions.values()) \
                     and not any(g.target == s.id for g in gaps) \
-                    and not (isinstance(s, TestObject) and any(i.source_id == s.id and i.test_condition_id is None
-                                                               for i in store.coverage_items.values())):
+                    and not (isinstance(s, TestObject) and not (s.type or s.value_domain or s.size) and any(
+                        i.source_id == s.id and i.test_condition_id is None for i in store.coverage_items.values())):
                 out.append(("source", s.id,
                             f"Source {s.id} has no test condition: record one or a gap targeting {s.id}."))
     elif phase == "design":  # 29119-2 TD3/TD4: every feasible item has a case or a gap

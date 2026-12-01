@@ -257,8 +257,10 @@ def _record(c: Ctx, a: dict, cls: type[Requirement] | type[TestObject], prefix: 
                      "Do not record it again." + ("" if is_object else " If the sentence states another requirement, "
                      "record it with its own text."))
     rec = cls(id=store.next_id(prefix), clause_id=c.unit, **a)
-    store.add(rec)
     item = derive_item(rec, clause, store.next_id("ICS"))
+    if item:
+        _asked_of(store, rec.role)
+    store.add(rec)
     if item:
         store.add(item)
     drafts = ics_drafts(rec, item)
@@ -267,6 +269,14 @@ def _record(c: Ctx, a: dict, cls: type[Requirement] | type[TestObject], prefix: 
                                ics_item_id=item.id if item else None, purpose=purpose, priority=_priority(rec),
                                check=check, kind=kind, group=group, feasible=True, infeasible_reason=None))
     return _ok(f"{rec.id} recorded; {int(item is not None)} ICS item and {len(drafts)} coverage items derived")
+
+
+def _asked_of(store: Store, role: str | None) -> None:
+    """An ICS item is a question put to the supplier of one kind of implementation (9646-7)."""
+    if role is None and store.roles:
+        raise Refuse("Refused: this source leaves a choice to the implementation, so it gives an ICS item, and an ICS "
+                     "item is asked of one role. Give in 'role' the declared role that makes the choice: "
+                     f"{', '.join(store.roles)}.")
 
 
 def record_requirement(c: Ctx, a: dict) -> ToolResult:
@@ -301,6 +311,9 @@ def set_ics_group(c: Ctx, a: dict) -> ToolResult:
         raise Refuse("Refused: field 'source_ids' needs at least two different sources; a group of one is not a group.")
     _filled(a, "group")
     sources = [_source(c, i, "source_ids") for i in ids]
+    for s in sources:
+        if s.role is None and c.store.roles:
+            raise Refuse(f"Refused: {s.id} has no role, and an ICS item is asked of one role; it cannot be in a group.")
     created = 0
     for s in sources:
         item = _support_item(c.store, s.id)
@@ -325,6 +338,8 @@ def set_ics_group(c: Ctx, a: dict) -> ToolResult:
 def set_ics_value(c: Ctx, a: dict) -> ToolResult:
     s = _source(c, a["source_id"])
     _filled(a, "what")
+    if s.role is None and c.store.roles:
+        raise Refuse(f"Refused: {s.id} has no role, and an ICS item is asked of one role.")
     item = ICSItem(id=c.store.next_id("ICS"), source_id=s.id, role=s.role, feature=a["what"], kind="value",
                    status="o", group=None, condition=None, depends_on=None)
     c.store.add(item)
@@ -336,7 +351,7 @@ def record_test_condition(c: Ctx, a: dict) -> ToolResult:
     if s.clause_id != c.unit:
         raise Refuse(f"Refused: {s.id} belongs to clause '{s.clause_id}', not to this unit '{c.unit}'.")
     fs = _feature_set_of(c.store, c.unit)
-    allowed = {"requirement", *(fs.techniques if fs else [])}
+    allowed = {"requirement", "relation", *(fs.techniques if fs else [])}
     if a["technique"] not in allowed:
         raise Refuse(f"Refused: technique '{a['technique']}' is not in this clause's strategy; use one of: "
                      f"{', '.join(sorted(allowed))}.")
@@ -416,8 +431,8 @@ def reject_case(c: Ctx, a: dict) -> ToolResult:
 
 # ---- table -------------------------------------------------------------------------------------------------
 _ID = _schema(clause_id=STR)
-_REQ = dict(name=STR, text=STR, modality=_enum(m.Modality), conditions=STRS, applies_when=STRS, source_quote=STR,
-            role=NSTR)
+_REQ = dict(name=STR, text=STR, modality=_enum(m.Modality), direction=_enum(m.Direction), conditions=STRS,
+            applies_when=STRS, source_quote=STR, role=NSTR)
 _OBJ = dict(name=STR, kind=_enum(m.ObjectKind), direction=_enum(m.Direction), presence=_enum(m.Presence),
             condition=NSTR, type=NSTR, value_domain=NSTR, size=NSTR, relations=STRS, applies_when=STRS,
             source_quote=STR, origin=STR, role=NSTR)
@@ -444,11 +459,15 @@ _TOOLS: dict[str, tuple[tuple[str, ...], str, dict, Callable[[Ctx, dict], ToolRe
                        "no testable behaviour). Call it for each clause you do not put in a feature set.",
                        _schema(clause_id=STR, reason=STR), exclude_clause),
     "record_requirement": (("analyst",), "Record one requirement of the unit's clause, quoting its words exactly. "
+                           "direction is seen from role: received (it must check or handle something it receives), "
+                           "produced (it constrains what the role produces or does) or internal. "
                            "The harness derives its ICS item and coverage items.", _schema(**_REQ),
                            record_requirement),
     "record_object": (("analyst",), "Record one object (field, structure, message, parameter, value or behaviour) "
-                      "of the unit's clause, quoting its words exactly. The harness derives its ICS item and "
-                      "coverage items.", _schema(**_OBJ), record_object),
+                      "of the unit's clause, quoting its words exactly. direction is seen from role (received, "
+                      "produced or internal). The "
+                      "harness derives its ICS item, and coverage items from presence, type, value_domain and size.",
+                      _schema(**_OBJ), record_object),
     "set_ics_condition": (("analyst",), "Make the ICS item of an optional or conditional source conditional on a "
                           "condition, naming the source whose support it depends on if the condition is another "
                           "option.", _schema(source_id=STR, condition=STR, depends_on=NSTR), set_ics_condition),
@@ -463,7 +482,7 @@ _TOOLS: dict[str, tuple[tuple[str, ...], str, dict, Callable[[Ctx, dict], ToolRe
                               "enumerates the coverage items. Parameters: equivalence_partitioning {valid, "
                               "invalid}; boundary_value_analysis {min, max}; syntax {alternatives, rules}; "
                               "decision_table {conditions}; state_transition {valid_transitions, invalid_events}; "
-                              "scenario {main, alternatives}; requirement {}.",
+                              "scenario {main, alternatives}; requirement {violations}; relation {related, rule}.",
                               _schema(source_id=STR, description=STR, priority=_enum(m.Priority),
                                       technique=_enum(m.Technique), parameters={"type": "object"}),
                               record_test_condition),
@@ -490,14 +509,15 @@ _TOOLS: dict[str, tuple[tuple[str, ...], str, dict, Callable[[Ctx, dict], ToolRe
 
 def _wrap(name: str, schema: dict, fn: Callable[[Ctx, dict], ToolResult], c: Ctx) -> Callable[[dict], ToolResult]:
     def handler(args: dict) -> ToolResult:
-        try:
-            _validate(schema, args)
-            result = fn(c, args)
-        except Refuse as e:
-            result = ToolResult(str(e), is_error=True)
-        except Exception as e:  # a bug in a handler must not end the session: the model sees it as a refusal
-            result = ToolResult(f"internal error: {type(e).__name__}: {e}", is_error=True)
-        c.store.event("tool", name=name, accepted=not result.is_error)
+        with c.store.lock:  # units may run in parallel: one call at a time reads and writes the store
+            try:
+                _validate(schema, args)
+                result = fn(c, args)
+            except Refuse as e:
+                result = ToolResult(str(e), is_error=True)
+            except Exception as e:  # a bug in a handler must not end the session: the model sees it as a refusal
+                result = ToolResult(f"internal error: {type(e).__name__}: {e}", is_error=True)
+            c.store.event("tool", name=name, accepted=not result.is_error, agent=c.agent, unit=c.unit)
         return result
     return handler
 

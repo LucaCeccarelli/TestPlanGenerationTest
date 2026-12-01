@@ -66,8 +66,10 @@ def test_what_the_ics_drives():  # X.291 10.4 a
 def test_draft_kinds_groups_and_purposes():
     cap, absent = ics_drafts(obj(presence="optional"), ITEM)
     assert cap == ("capability", "nominal", "capability", "Verify that field x is present.")
-    assert absent == ("absence", "negative", "invalid_behaviour",
-                      "Verify the behaviour of the implementation when field x is absent.")
+    # an optional element left out is conforming: the item is not an invalid-behaviour one
+    assert absent == ("absence", "nominal", "valid_behaviour",
+                      "Verify that the implementation accepts input without field x.")
+    assert "when the supplier declares it not supported" in ics_drafts(obj(direction="produced"), ITEM)[1][3]
     assert ics_drafts(obj(presence="mandatory"), None)[0] == (
         "presence", "nominal", "valid_behaviour", "Verify that field x is present.")
     assert ics_drafts(req(), ITEM)[0][3] == "Verify that the implementation supports: The device may log errors."
@@ -91,3 +93,15 @@ def test_selection_survives_a_cycle(tmp_path):
     s.add(ITEM.model_copy(update={"depends_on": "ICS-0002"}))
     s.add(ITEM.model_copy(update={"id": "ICS-0002", "source_id": "O-0002", "depends_on": "ICS-0001"}))
     assert selection("O-0001", s) == ["ICS-0001", "ICS-0002"]
+
+
+def test_each_stated_attribute_gives_a_conformity_item():
+    full = dict(presence="mandatory", type="tstr", value_domain="A to Z", size="1 to 8 characters")
+    d = ics_drafts(obj(direction="produced", **full), None)
+    assert [(x[0], x[1], x[2]) for x in d] == [
+        ("presence", "nominal", "valid_behaviour"), ("encoding_valid", "nominal", "valid_behaviour"),
+        ("value_valid", "nominal", "valid_behaviour"), ("boundary", "boundary", "valid_behaviour")]
+    assert d[1][3] == "Verify that field x, as produced by the implementation, is encoded as: tstr."
+    assert ics_drafts(obj(**full), None)[2][3] == \
+        "Verify that the implementation accepts field x with a value in: A to Z."
+    assert [x[0] for x in ics_drafts(obj(presence="unspecified", type=" "), None)] == []  # nothing stated

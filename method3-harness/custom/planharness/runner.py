@@ -2,6 +2,7 @@
 loop", "Phases and agents")."""
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
@@ -30,19 +31,22 @@ def select(clauses: list[Clause], ids: list[str] | None) -> dict[str, Clause]:
 
 class _Run:
     def __init__(self, store: Store, document: dict[str, Clause], clauses: dict[str, Clause], provider: Provider,
-                 reviewer: Provider, log: Callable[[str], None], trace: Path):
-        """`document` is every clause (what the tools can read); `clauses` the selection the units come from."""
+                 reviewer: Provider, log: Callable[[str], None], trace: Path, parallel: int = 1):
+        """`document` is every clause (what the tools can read); `clauses` the selection the units come from.
+        `parallel` is the number of analyse or design units worked on at the same time."""
         self.store, self.document, self.clauses = store, document, clauses
         self.provider, self.reviewer, self.log, self.trace = provider, reviewer, log, trace
+        self.parallel = parallel
 
     def on_event(self, phase: str, unit: str, e: Event) -> None:
         data = e.data if e.kind == "tool_call" else str(e.data)[:TRACE_CUT]
-        with open(self.trace, "a") as f:
+        with self.store.lock, open(self.trace, "a") as f:
             f.write(json.dumps({"ts": utc_now(), "phase": phase, "unit": unit, "kind": e.kind, "name": e.name,
                                 "data": data}, default=str) + "\n")
         if e.kind == "tool_result":
             first = str(e.data).splitlines()[0] if str(e.data) else ""
-            self.log(f"    {e.name}: {first[:100]}")
+            where = f"[{unit}] " if self.parallel > 1 else ""  # lines of several units interleave
+            self.log(f"    {where}{e.name}: {first[:100]}")
 
     def session(self, phase: str, agent: str, unit: str) -> bool:
         """One fresh session; True when it recorded something (an accepted call that writes). A provider error is
@@ -51,9 +55,11 @@ class _Run:
         start = len(store.events)
         for wait in (*WAITS, None):
             started = utc_now()
+            with store.lock:  # another unit may be writing
+                text = packet(agent, store, self.clauses, unit)
             try:
                 r = (self.reviewer if agent == "reviewer" else self.provider).run_session(
-                    system_prompt(agent), packet(agent, store, self.clauses, unit),
+                    system_prompt(agent), text,
                     tools_for(agent, store, self.document, unit, self.clauses), MAX_TURNS,
                     lambda e: self.on_event(phase, unit, e))
                 break
@@ -66,6 +72,7 @@ class _Run:
                 store.event("wait", phase=phase, unit=unit, seconds=wait)
                 SLEEP(wait)
         progress = any(e["kind"] == "tool" and e["accepted"] and e["name"] not in _READ_ONLY
+                       and (e.get("agent"), e.get("unit")) == (agent, unit)  # not a call of a parallel unit
                        for e in store.events[start:])
         store.event("session", phase=phase, unit=unit, stop=r.stop, turns=r.turns, input_tokens=r.input_tokens,
                     output_tokens=r.output_tokens, model_seconds=r.model_seconds, started=started)
@@ -78,13 +85,20 @@ class _Run:
     def sessions(self, phase: str, agent: str, unit: str) -> None:
         """Up to MAX_SESSIONS sessions, counting those of an earlier run; a further one only after progress."""
         for _ in range(MAX_SESSIONS - self.count(phase, unit)):
-            if not open_details(self.store, self.clauses, phase, unit) or not self.session(phase, agent, unit):
+            with self.store.lock:
+                still_open = open_details(self.store, self.clauses, phase, unit)
+            if not still_open or not self.session(phase, agent, unit):
                 return
 
     def close(self, phase: str, unit: str) -> None:
         """What is still open becomes gaps the gate recognises (29119-2 TD2-TD4; X.291 10.3.6)."""
         store = self.store
         within = f"within {self.count(phase, unit)} session(s)"
+        with store.lock:
+            self._close(phase, unit, within)
+
+    def _close(self, phase: str, unit: str, within: str) -> None:
+        store = self.store
         for kind, target, text in open_details(store, self.clauses, phase, unit):
             if kind == "clause":  # 29119-2 TP5: the clause leaves the plan, with the reason
                 reason = _UNASSIGNED
@@ -147,22 +161,32 @@ class _Run:
         ids = [i.id for i in self.store.coverage_items.values() if i.source_id == item.source_id]
         return f"{item.source_id}#{ids.index(item_id) // BATCH + 1}"
 
+    def unit(self, phase: str, agent: str, unit: str) -> None:
+        self.log(f"{phase} {unit}: start")
+        if phase == "review":
+            self.review(unit)
+        else:
+            self.sessions(phase, agent, unit)
+            self.close(phase, unit)
+        self.store.event("unit_done", phase=phase, unit=unit)
+        self.log(f"{phase} {unit}: done")
+
     def phases(self) -> None:
         store = self.store
         for phase, agent in PHASES:
             if store.done(phase):
                 continue
-            for unit in self.units(phase):
-                if store.done(phase, unit):
-                    continue
-                self.log(f"{phase} {unit}: start")
-                if phase == "review":
-                    self.review(unit)
-                else:
-                    self.sessions(phase, agent, unit)
-                    self.close(phase, unit)
-                store.event("unit_done", phase=phase, unit=unit)
-                self.log(f"{phase} {unit}: done")
+            todo = [u for u in self.units(phase) if not store.done(phase, u)]
+            if self.parallel > 1 and phase in ("analyse", "design"):  # units of these phases are independent
+                pool = ThreadPoolExecutor(self.parallel)
+                try:
+                    for f in [pool.submit(self.unit, phase, agent, u) for u in todo]:
+                        f.result()  # the first failure ends the run; finished units stay in the journal
+                finally:
+                    pool.shutdown(wait=True, cancel_futures=True)
+            else:
+                for u in todo:
+                    self.unit(phase, agent, u)
             store.event("phase_done", phase=phase)
             if phase == "plan":
                 planned = {c for f in store.feature_sets.values() for c in f.clause_ids}
@@ -173,7 +197,7 @@ class _Run:
 
 
 def run(pdf: str, out_dir: str, provider: Provider, clause_ids: list[str] | None = None,
-        reviewer: Provider | None = None, log: Callable[[str], None] = print) -> Store:
+        reviewer: Provider | None = None, log: Callable[[str], None] = print, parallel: int = 1) -> Store:
     journal = Path(out_dir) / "work" / "journal.jsonl"
     trace = Path(out_dir) / "trace" / "events.jsonl"
     journal.parent.mkdir(parents=True, exist_ok=True)
@@ -184,5 +208,5 @@ def run(pdf: str, out_dir: str, provider: Provider, clause_ids: list[str] | None
         store.event("restart")
     document = ingest(pdf)
     _Run(store, {c.id: c for c in document}, select(document, clause_ids), provider, reviewer or provider, log,
-         trace).phases()
+         trace, parallel).phases()
     return store

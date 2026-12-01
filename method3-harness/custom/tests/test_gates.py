@@ -96,6 +96,8 @@ def test_analyse_gate_object_needs_a_condition_a_gap_or_an_ics_item(tmp_path):
     assert [t for k, t, _ in open_details(s, c, "analyse", "2")] == ["O-0001"]
     s.add(item(2, "O-0001", check="presence"))  # derived by the ICS rules: no test condition
     assert open_items(s, c, "analyse", "2") == []
+    s.add(obj().model_copy(update={"type": "tstr"}))  # a stated attribute calls for a test condition
+    assert [t for k, t, _ in open_details(s, c, "analyse", "2")] == ["O-0001"]
 
 
 def test_analyse_gate_sentence_open(tmp_path):

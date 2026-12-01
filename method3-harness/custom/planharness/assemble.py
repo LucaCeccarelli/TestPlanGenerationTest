@@ -103,7 +103,8 @@ def _report(store: Store, exported: int, pdf: str, model: str, provider: str) ->
         for i in store.coverage_items.values():
             if (i.clause_id in fs.clause_ids) if fs else (i in orphans):
                 cond = store.conditions.get(i.test_condition_id) if i.test_condition_id else None
-                groups.setdefault(cond.technique if cond else "ics", []).append(i)
+                derived = "ics" if i.check in ("capability", "presence", "absence") else "attribute"
+                groups.setdefault(cond.technique if cond else derived, []).append(i)
         for tech, items in groups.items():
             covered, identified, infeasible = coverage(items, list(store.test_cases.values()))
             rows.append([fs.id if fs else "(no feature set)", tech, identified, covered, infeasible,
