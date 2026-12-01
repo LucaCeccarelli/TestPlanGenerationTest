@@ -9,7 +9,7 @@ Two harnesses are compared:
 | Directory | Harness | State |
 |---|---|---|
 | [`claude-code/`](claude-code/README.md) | Claude Code, a general-purpose coding harness, given one prompt | two runs: `claude-fable-5-2` and `qwen3.8:27b` |
-| [`custom/`](custom/README.md) | A harness written for this task | implemented and tested; three two-clause trial runs made (Claude Code with two Anthropic models, Ollama with `qwen3.8:27b`); no full run yet |
+| [`custom/`](custom/README.md) | A harness written for this task | one full run: `claude-fable-5-2` through Claude Code; no full run with `qwen3.8:27b` yet |
 
 The question the second one answers: does a harness built for test plan generation do better than
 a general-purpose one, with the same model?

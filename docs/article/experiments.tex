@@ -4,9 +4,11 @@
 % Sources of the figures: docs/article/outline.md and, under method2-deterministic/,
 % docs/evaluation/*.md, eval/eval_remote_1/eval/summary.txt, eval/eval_remote_2/eval/summary.txt.
 % Method 1 full run: method1-rag/data/output/vps_run_2026-11-19/ (plan, audit report, run_all.log).
-% Method 3 runs: method3-harness/runs/claude-fable-5-2-2026-11-23/ and
-% method3-harness/runs/qwen3.8-27b-2026-11-29/ (output/, trace/run.md, eval/summary.txt);
-% the prompt is in method3-harness/README.md.
+% Method 3 runs: method3-harness/claude-code/runs/claude-fable-5-2-2026-11-23/ and
+% method3-harness/claude-code/runs/qwen3.8-27b-2026-11-29/ (output/, trace/run.md, eval/summary.txt);
+% the prompt is in method3-harness/claude-code/README.md.
+% Purpose-built harness: method3-harness/custom/runs/claude-code-claude-fable-5-2-2026-11-30/
+% (output/, trace/run.md, eval/summary.txt); its design is in method3-harness/custom/README.md.
 \providecommand{\tbd}{\textit{tbd}}
 % Table conventions: one number per cell (count, denominator and rate in their own columns),
 % rates in percent with the unit in the column head, groups of rows under an italic heading
@@ -614,7 +616,8 @@ one is that the model may have met the official suite during its training,
 which the protocol cannot exclude. Two runs are reported, one with the
 Anthropic model \texttt{claude-fable-5-2} and one with the open-source model
 \texttt{qwen3.8:27b}, the model of version~3 of the deterministic pipeline,
-served locally.
+served locally. A third run gives the Anthropic model to a harness written for
+this task, to see what the harness itself contributes.
 
 \paragraph{Results: the Anthropic model.}
 The harness returned a complete plan in 31 minutes
@@ -669,6 +672,55 @@ objects carry an item. The format was imposed by the prompt and the plan
 respects its vocabulary, but not the organisation the evaluation relies on.
 The judge, which compares test cases and not names, is the measure that can
 score this plan; it has not been run.
+
+\paragraph{Results: a purpose-built harness.}
+To separate the effect of the harness from that of the model, the same
+Anthropic model was run in a harness written for this task. Its process comes
+from ISO/IEC/IEEE 29119 and ISO/IEC 9646: five phases in a fixed order (plan,
+analyse, design, review, assemble), each closed by a check made in code. The
+model sets the test strategy, records requirements, objects and test
+conditions through tools that refuse an invalid call, and writes the test
+cases. The coverage items are derived in code from each test condition by the
+rules of its test design technique, and an Implementation Conformance
+Statement (ICS) is derived from the optional and conditional elements. Each
+unit of work (one clause, or one source with at most ten coverage items) gets
+a fresh model session. The input, the rules and the plan format are those of
+the Claude Code runs. Two points limit the comparison. The model is reached
+through Claude Code, which still handles the turns inside a session. And the
+rule that decides which elements give an ICS item was narrowed during
+development, after reading the ICS annex of ISO/IEC TS 18013-6, the document
+that holds the ground truth.
+
+The run completed with no restart, no session ended on an error, and 5 of
+7,561 tool calls were refused (Table~\ref{tab:custom-run}). It took 8.9 hours,
+not counting the time the machine was hibernated, of which 8.6 hours of model
+time. Claude Code
+took 31 minutes of wall time and 2.5 hours of model time, with one third of
+the output tokens.
+
+The harness analysed the 64 clauses that carry a normative sentence in the
+normative part of the document (clauses 6 to 9 and Annex~B). Claude Code drew
+602 of its 1,764 requirements and objects from the informative annexes; the
+purpose-built harness drew none. From 909 sources it derived 3,275 coverage
+items. The model declared 702 of them infeasible, 668 of which ask for an
+invalid behaviour, and each is a recorded gap; the other 2,573 carry a test
+case of 5.9 steps on average. The reviewer rejected 5 of the 39 cases it
+sampled, and accepted the five rewritten ones. The ICS has 215 items, and 686
+test cases apply only under a stated ICS answer. Twenty-one ICS items carry no
+role, which is a defect of the run.
+
+The structural match is 213 of 747 scorable official cases (28.5\,\%), against
+216 (28.9\,\%) for Claude Code: on this measure the purpose-built harness does
+not do better. The macro rate over clauses is higher (27.4\,\% against
+17.7\,\%), so its matches are spread more evenly. The two plans match
+different cases (Table~\ref{tab:harness-families}): 96 are matched by both,
+117 by the purpose-built harness only and 120 by Claude Code only, 333
+together (44.6\,\%). The purpose-built harness is ahead on value domain and on
+presence, and far behind on encoding. It matches no case of the consistency
+and reuse families, because its technique rules derive no coverage item of
+these two kinds. With version~3 of the deterministic pipeline, the three plans
+together match 400 cases (53.5\,\%). Judge coverage and precision have not
+been measured for this plan.
 
 \begin{table}[t]
   \centering
@@ -768,35 +820,95 @@ score this plan; it has not been run.
 
 \begin{table}[t]
   \centering
-  \caption{Structural match by check family, matched of scorable official
-    cases: deterministic pipeline, version 3, against the agentic harness.}
-  \label{tab:harness-families}
+  \caption{Agentic harness: run of the purpose-built harness with
+    \texttt{claude-fable-5-2} on ISO/IEC DIS 18013-5. For the structural
+    match, the first row of each scope is the micro rate.}
+  \label{tab:custom-run}
   \tabstyle
-  \begin{tabular}{@{}lrrrrr@{}}
+  \begin{tabular}{@{}lrrr@{}}
     \toprule
-           &          & \multicolumn{2}{c}{Deterministic, v3} & \multicolumn{2}{c}{Harness} \\
-    \cmidrule(lr){3-4}\cmidrule(l){5-6}
-    Family & Scorable & Matched & \% & Matched & \% \\
+    Measure & Value & Out of & \% \\
     \midrule
-    Encoding     & 117 & 85  & 72.6 & 76  & 65.0 \\
-    Consistency  & 31  & 21  & 67.7 & 14  & 45.2 \\
-    Presence     & 137 & 69  & 50.4 & 27  & 19.7 \\
-    Value domain & 165 & 62  & 37.6 & 50  & 30.3 \\
-    Behaviour    & 220 & 36  & 16.4 & 46  & 20.9 \\
-    Reuse        & 24  & 3   & 12.5 & 2   & 8.3 \\
-    Size         & 53  & 0   & 0.0  & 1   & 1.9 \\
-    \midrule
-    All families & 747 & 276 & 36.9 & 216 & 28.9 \\
+    \grp{4}{Plan}
+    Clauses analysed                        & 64    & 260 & 24.6 \\
+    Feature sets                            & 13    & & \\
+    Requirements                            & 377   & & \\
+    Objects                                 & 532   & & \\
+    Test conditions                         & 909   & & \\
+    ICS items                               & 215   & & \\
+    Coverage items derived                  & 3,275 & & \\
+    \sub declared infeasible                & 702   & 3,275 & 21.4 \\
+    \sub with a test case                   & 2,573 & 3,275 & 78.6 \\
+    Coverage items with a test case         & 2,573 & & \\
+    \sub capability                         & 207   & & \\
+    \sub valid behaviour                    & 1,462 & & \\
+    \sub invalid behaviour                  & 901   & & \\
+    \sub inopportune behaviour              & 3     & & \\
+    Test cases                              & 2,573 & & \\
+    \sub applying under an ICS answer       & 686   & 2,573 & 26.7 \\
+    Gaps                                    & 885   & & \\
+    \sub at extraction                      & 28    & & \\
+    \sub at modelling                       & 27    & & \\
+    \sub at generation                      & 830   & & \\
+    Sources with a coverage item            & 899   & 909 & 98.9 \\
+    Sampled cases rejected by the reviewer  & 5     & 39  & 12.8 \\
+    \addlinespace
+    \grp{4}{Structural match: scorable official cases matched}
+    All official cases ($n = 907$)          & 213 & 747 & 28.5 \\
+    \sub macro over clauses                 &     &     & 27.4 \\
+    \sub macro over families                &     &     & 26.7 \\
+    Cases citing the standard ($n = 687$)   & 162 & 591 & 27.4 \\
+    \sub macro over clauses                 &     &     & 27.3 \\
+    \sub macro over families                &     &     & 27.6 \\
+    In-edition cases ($n = 250$)            & 59  & 207 & 28.5 \\
+    \sub macro over clauses                 &     &     & 33.4 \\
+    \sub macro over families                &     &     & 27.7 \\
+    \addlinespace
+    \grp{4}{Cost}
+    Elapsed time, hibernation excluded      & 8.9\,h      & & \\
+    Model time                              & 8.6\,h      & & \\
+    Model sessions                          & 1,001       & & \\
+    Tool calls refused                      & 5           & 7,561 & 0.1 \\
+    Operator restarts                       & 0           & & \\
+    Output tokens                           & 3.5 million & & \\
     \bottomrule
   \end{tabular}
 \end{table}
 
 \begin{table}[t]
   \centering
-  \caption{Agentic harness (Claude Code): results per model. Judge: judge
+  \caption{Structural match by check family, matched of scorable official
+    cases: deterministic pipeline, version 3, against the two harnesses run
+    with \texttt{claude-fable-5-2}.}
+  \label{tab:harness-families}
+  \tabstyle
+  \begin{tabular}{@{}lrrrrrrr@{}}
+    \toprule
+           &          & \multicolumn{2}{c}{Deterministic, v3} & \multicolumn{2}{c}{Claude Code} & \multicolumn{2}{c}{Purpose-built} \\
+    \cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(l){7-8}
+    Family & Scorable & Matched & \% & Matched & \% & Matched & \% \\
+    \midrule
+    Encoding     & 117 & 85  & 72.6 & 76  & 65.0 & 23  & 19.7 \\
+    Consistency  & 31  & 21  & 67.7 & 14  & 45.2 & 0   & 0.0 \\
+    Presence     & 137 & 69  & 50.4 & 27  & 19.7 & 46  & 33.6 \\
+    Value domain & 165 & 62  & 37.6 & 50  & 30.3 & 103 & 62.4 \\
+    Behaviour    & 220 & 36  & 16.4 & 46  & 20.9 & 39  & 17.7 \\
+    Reuse        & 24  & 3   & 12.5 & 2   & 8.3  & 0   & 0.0 \\
+    Size         & 53  & 0   & 0.0  & 1   & 1.9  & 2   & 3.8 \\
+    \midrule
+    All families & 747 & 276 & 36.9 & 216 & 28.9 & 213 & 28.5 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \caption{Agentic harness: results per harness and model. Judge: judge
     coverage; Struct.: structural match; precision is the number of 60 sampled
-    cases meeting each criterion. Time is the model time for
-    \texttt{qwen3.8:27b}, whose run was stopped and restarted three times.}
+    cases meeting each criterion. Time is the wall time for Claude Code with
+    \texttt{claude-fable-5-2}, and the model time for the two other runs: one
+    was stopped and restarted three times, and the machine of the other was
+    hibernated during the run.}
   \label{tab:harness}
   \tabstyle\setlength{\tabcolsep}{4pt}
   \begin{tabular}{@{}lrrrrrrr@{}}
@@ -805,8 +917,12 @@ score this plan; it has not been run.
     \cmidrule(lr){5-7}
     Model & cases & (\%)  & (\%)    & Grounded & Actionable & Correct & (h) \\
     \midrule
+    \grp{8}{Claude Code}
     \texttt{claude-fable-5-2} & 2,417 & \tbd & 28.9 & \tbd & \tbd & \tbd & 0.5 \\
     \texttt{qwen3.8:27b}      & 327   & \tbd & 0.4  & \tbd & \tbd & \tbd & 76.6 \\
+    \addlinespace
+    \grp{8}{Purpose-built harness}
+    \texttt{claude-fable-5-2} & 2,573 & \tbd & 28.5 & \tbd & \tbd & \tbd & 8.6 \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -845,8 +961,9 @@ metrics of Section~\ref{sec:exp-setting}. \tbd
     V3, \texttt{qwen3.8:27b}  & 0     & void & 36.9 & void & void & void & 126.1 \\
     \addlinespace
     \grp{8}{Method 3: agentic harness}
-    \texttt{claude-fable-5-2}        & 2,417 & \tbd & 28.9 & \tbd & \tbd & \tbd & 0.5 \\
-    \texttt{qwen3.8:27b}             & 327   & \tbd & 0.4  & \tbd & \tbd & \tbd & 76.6 \\
+    Claude Code, \texttt{claude-fable-5-2}   & 2,417 & \tbd & 28.9 & \tbd & \tbd & \tbd & 0.5 \\
+    Claude Code, \texttt{qwen3.8:27b}        & 327   & \tbd & 0.4  & \tbd & \tbd & \tbd & 76.6 \\
+    Purpose-built, \texttt{claude-fable-5-2} & 2,573 & \tbd & 28.5 & \tbd & \tbd & \tbd & 8.6 \\
     \bottomrule
   \end{tabular}
 \end{table}
